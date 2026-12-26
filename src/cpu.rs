@@ -319,16 +319,48 @@ impl Cpu {
         }
     }
 
+    #[inline(always)]
+    pub(crate) fn trace_set(&mut self, s: &str) {
+        #[cfg(debug_assertions)]
+        {
+            self.trace_text.clear();
+            self.trace_text.push_str(s);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = s;
+    }
+
+    #[inline(always)]
+    pub(crate) fn trace_push_str(&mut self, s: &str) {
+        #[cfg(debug_assertions)]
+        self.trace_text.push_str(s);
+        #[cfg(not(debug_assertions))]
+        let _ = s;
+    }
+
+    #[inline(always)]
+    pub(crate) fn trace_push_fmt(&mut self, args: fmt::Arguments<'_>) {
+        #[cfg(debug_assertions)]
+        {
+            let _ = fmt::Write::write_fmt(&mut self.trace_text, args);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = args;
+    }
+
     pub(crate) fn push(&mut self, val: u8) {
         self.ram[0x100 + self.sp as usize] = val;
-        self.trace_text
-            .push_str(&format!("{:02X} -> {:04X} ", val, 0x100 + self.sp as usize));
+        self.trace_push_fmt(format_args!(
+            "{:02X} -> {:04X} ",
+            val,
+            0x100 + self.sp as usize
+        ));
         self.sp = self.sp.wrapping_sub(1);
     }
     pub(crate) fn pop(&mut self) -> u8 {
         self.sp = self.sp.wrapping_add(1);
         let val = self.ram[0x100 + self.sp as usize];
-        self.trace_text.push_str(&format!(
+        self.trace_push_fmt(format_args!(
             "{:02X} <- {:04X}  ",
             val,
             0x100 + self.sp as usize
@@ -340,7 +372,7 @@ impl Cpu {
         match inst {
             0x0a | 0x2a | 0x4a | 0x6a => {
                 // accumulator
-                self.trace_text.push_str("A");
+                self.trace_push_str("A");
                 self.ac
             }
             0xA2 | 0xa0 | 0xc0 | 0xe0 => {
@@ -349,7 +381,7 @@ impl Cpu {
                     self.pc += 1;
                 }
                 let v = self.read(self.pc - 1);
-                self.trace_text.push_str(&format!("#${:02X} ", v));
+                self.trace_push_fmt(format_args!("#${:02X} ", v));
                 return v;
             }
             _ if inst & 0b00011100 == 0b00001000 => {
@@ -358,7 +390,7 @@ impl Cpu {
                     self.pc += 1;
                 }
                 let v = self.read(self.pc - 1);
-                self.trace_text.push_str(&format!("#${:02X} ", v));
+                self.trace_push_fmt(format_args!("#${:02X} ", v));
                 return v;
             }
             _ => {
@@ -368,7 +400,7 @@ impl Cpu {
                 }
 
                 let v = self.read(opaddr);
-                self.trace_text.push_str(&format!("#${:02X} ", v));
+                self.trace_push_fmt(format_args!("#${:02X} ", v));
                 return v;
             }
         }
@@ -376,7 +408,7 @@ impl Cpu {
     pub(crate) fn write_operand(&mut self, inst: u8, val: u8) {
         if inst == 0x0a || inst == 0x2a || inst == 0x4a || inst == 0x6a {
             // accumulator
-            self.trace_text.push_str("A");
+            self.trace_push_str("A");
             self.ac = val;
             return;
         }
@@ -384,9 +416,9 @@ impl Cpu {
         self.pc += delta;
         self.write(opaddr, val);
         if opaddr == 0 {
-            self.trace_text.push_str(" = 00");
+            self.trace_push_str(" = 00");
         }
-        self.trace_text.push_str(format!(" = {:02X}", val).as_str());
+        self.trace_push_fmt(format_args!(" = {:02X}", val));
     }
 
     fn operand_addr(&mut self, inst: u8) -> (u16, u16) {
@@ -394,8 +426,7 @@ impl Cpu {
         let operand = match inst & 0b00011100 {
             0b000_001_00 => {
                 // zero page
-                self.trace_text
-                    .push_str(&format!("${:02X} ", self.read(self.pc)));
+                self.trace_push_fmt(format_args!("${:02X} ", self.read(self.pc)));
                 let zpaddr = self.read(self.pc);
                 (zpaddr as u16, 1)
             }
@@ -403,7 +434,7 @@ impl Cpu {
                 // absolute
                 let lo = self.read(self.pc) as u16;
                 let hi = self.read(self.pc + 1) as u16;
-                self.trace_text.push_str(&format!("${:02X}{:02X}", hi, lo));
+                self.trace_push_fmt(format_args!("${:02X}{:02X}", hi, lo));
                 ((hi << 8) | lo, 2)
             }
             0b000_101_00 => {
@@ -432,7 +463,7 @@ impl Cpu {
 
                 let lo = self.read(zpaddr) as u16;
                 let hi = self.read(zpaddr + 1) as u16;
-                self.trace_text.push_str(&format!("(${:02X}),Y", zpaddr));
+                self.trace_push_fmt(format_args!("(${:02X}),Y", zpaddr));
                 (((hi << 8) | lo) + self.iy as u16, 1)
             }
             0b000_000_00 => {
@@ -444,8 +475,7 @@ impl Cpu {
                 let lo = self.read(offadd1 as u16) as u16;
                 let hi = self.read(offadd2 as u16) as u16;
                 let dest = (hi << 8) | lo;
-                self.trace_text
-                    .push_str(&format!("(${:02X},X) = {:04x}", zpaddr, dest));
+                self.trace_push_fmt(format_args!("(${:02X},X) = {:04x}", zpaddr, dest));
                 ((dest), 1)
             }
             _ => panic!("Unknown addr format: {:02X}", inst),
@@ -456,32 +486,28 @@ impl Cpu {
         let lo = self.read(self.pc) as u16;
         let hi = self.read(self.pc + 1) as u16;
         let dest = ((hi << 8) | lo).wrapping_add(self.iy as u16);
-        self.trace_text
-            .push_str(&format!("${:02X}{:02X},X = {:04X}", hi, lo, dest));
+        self.trace_push_fmt(format_args!("${:02X}{:02X},X = {:04X}", hi, lo, dest));
         (dest, 2)
     }
     fn abs_x(&mut self) -> (u16, u16) {
         let lo = self.read(self.pc) as u16;
         let hi = self.read(self.pc + 1) as u16;
         let dest = ((hi << 8) | lo).wrapping_add(self.ix as u16);
-        self.trace_text
-            .push_str(&format!("${:02X}{:02X},X = {:04X}", hi, lo, dest));
+        self.trace_push_fmt(format_args!("${:02X}{:02X},X = {:04X}", hi, lo, dest));
         (dest, 2)
     }
     fn zpg_x(&mut self) -> (u16, u16) {
         // zpg, x
         let zpaddr = self.read(self.pc) as u8;
         let dest = zpaddr.wrapping_add(self.ix);
-        self.trace_text
-            .push_str(&format!("${:02X},X = {:04X}", zpaddr as u8, dest));
+        self.trace_push_fmt(format_args!("${:02X},X = {:04X}", zpaddr as u8, dest));
         (dest as u16, 1)
     }
     fn zpg_y(&mut self) -> (u16, u16) {
         // zpg, y
         let zpaddr = self.read(self.pc) as u8;
         let dest = zpaddr.wrapping_add(self.iy);
-        self.trace_text
-            .push_str(&format!("${:02X},Y = {:04X}", zpaddr as u8, dest));
+        self.trace_push_fmt(format_args!("${:02X},Y = {:04X}", zpaddr as u8, dest));
         (dest as u16, 1)
     }
     pub(crate) fn read(&self, addr: u16) -> u8 {

@@ -208,3 +208,53 @@ pub fn sbc_dec(a: u8, m: u8, c: bool) -> (u8, bool, bool) {
 pub fn sbc(a: u8, m: u8, c: bool) -> (u8, bool, bool) {
     adc(a, !m, c)
 }
+
+#[test]
+fn test_adc_sbc_exhaustive() {
+    for a in 0u8..=255 {
+        for m in 0u8..=255 {
+            for c in [false, true] {
+                let sum = a as u16 + m as u16 + c as u16;
+                let (res, carry, ovf) = adc(a, m, c);
+                assert_eq!(res, (sum & 0xFF) as u8);
+                assert_eq!(carry, sum >= 256);
+                let expected_ovf = ((a ^ res) & (m ^ res) & 0x80) != 0;
+                assert_eq!(ovf, expected_ovf);
+
+                let ssum = a as u16 + (!m) as u16 + c as u16;
+                let (sres, scarry, sovf) = sbc(a, m, c);
+                assert_eq!(sres, (ssum & 0xFF) as u8);
+                assert_eq!(scarry, ssum >= 256);
+                assert_eq!(sovf, ((a ^ sres) & ((!m) ^ sres) & 0x80) != 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_cpu_loop_execution() {
+    let mut cpu = Cpu::new();
+    let prog: [u8; 18] = [
+        0xA2, 0x04, // LDX #$04
+        0xA0, 0xFF, // LDY #$FF
+        0x18, // CLC
+        0x69, 0x03, // ADC #$03
+        0x85, 0x00, // STA $00
+        0x88, // DEY
+        0xD0, 0xF8, // BNE $0204
+        0xCA, // DEX
+        0xD0, 0xF3, // BNE $0202
+        0x4C, 0x0F, 0x02, // JMP $020F (halt)
+    ];
+    for (i, &b) in prog.iter().enumerate() {
+        cpu.write(0x0200 + i as u16, b);
+    }
+    cpu.pc = 0x0200;
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cpu.run();
+    }));
+    assert!(res.is_err());
+    assert_eq!(cpu.ac, 0xF4);
+    assert_eq!(cpu.ram[0x00], 0xF4);
+    assert_eq!(cpu.pc, 0x0210);
+}
